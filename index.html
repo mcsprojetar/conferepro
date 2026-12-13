@@ -34,6 +34,7 @@ nav div{display:flex;width:100%;max-width:560px}
 nav button{flex:1;min-width:0;background:none;border:0;padding:9px 0 8px;font-size:11px;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
 nav button.on{color:var(--pri);font-weight:600}
 nav svg{width:22px;height:22px}
+nav.six button{font-size:9.5px;letter-spacing:-.2px;padding-left:0;padding-right:0}nav.six svg{width:20px;height:20px}
 .card{background:var(--sf);border-radius:var(--r);padding:14px;margin-bottom:12px;border:1px solid var(--ln)}
 .card h2,.card h3{margin:0 0 10px;font-size:17px}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
@@ -119,7 +120,7 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const ss={get:(k,d)=>{try{const v=sessionStorage.getItem(k);return v==null?d:v}catch(e){return d}},set:(k,v)=>{try{sessionStorage.setItem(k,v)}catch(e){}}};
 function clean(a){
   return(Array.isArray(a)?a:[]).filter(n=>n&&typeof n==='object'&&n.id).map(n=>{
-    if(!n.exp){
+    if(!n.exp&&!n.sale&&!n.goal){
       n.items=(Array.isArray(n.items)?n.items:[]).filter(i=>i&&typeof i==='object').map(i=>({...i,id:i.id||uid(),product:String(i.product||''),brand:String(i.brand||''),buy:Math.max(0,+i.buy||0),sell:Math.max(0,+i.sell||0),qtyTotal:int(i.qtyTotal),qtyNF:int(i.qtyNF),qtyRC:int(i.qtyRC),nodiv:!!i.nodiv}));
       n.date=n.date||todayISO();n.supplier=String(n.supplier||'Sem fornecedor');
     }
@@ -145,7 +146,7 @@ const S={
   tab:ss.get('cp_tab',null),period:ls.get('cp_period','7'),rp:ls.get('cp_rp2','week'),rF:ls.get('cp_rf',''),rT:ls.get('cp_rt',''),sync:CLOUD_SYNC_CONFIG.enabled?'con':'local',romDate:todayISO()
 };
 const isAdmin=()=>S.user&&S.user.role==='admin';
-const vis=()=>S.notes.filter(n=>!n.del&&!n.exp);
+const vis=()=>S.notes.filter(n=>!n.del&&!n.exp&&!n.sale&&!n.goal);
 const exps=()=>S.notes.filter(n=>!n.del&&n.exp);
 function persist(){
   ls.set('cp_notes',S.notes);
@@ -235,17 +236,17 @@ function render(){
   if(!S.user){S.lastTab=null;return renderLogin()}
   const keep=S.lastTab===S.tab?window.scrollY:0;
   if(!S.tab)S.tab=isAdmin()?'resumo':'conferir';
-  if(!isAdmin()&&(S.tab==='resumo'||S.tab==='relatorio'))S.tab='conferir';
-  if(!['resumo','conferir','historico','relatorio','semana'].includes(S.tab))S.tab='conferir';
+  if(!isAdmin()&&(S.tab==='resumo'||S.tab==='relatorio'||S.tab==='metas'))S.tab='conferir';
+  if(!['resumo','conferir','historico','relatorio','semana','metas'].includes(S.tab))S.tab='conferir';
   ss.set('cp_tab',S.tab);ls.set('cp_period',S.period);
-  const tabs=[...(isAdmin()?[['resumo','Resumo','layout-dashboard']]:[]),['conferir','Conferir','clipboard-check'],['semana','Conferência','calendar-check'],['historico','Histórico','history'],...(isAdmin()?[['relatorio','Relatório','wallet']]:[])];
+  const tabs=[...(isAdmin()?[['resumo','Resumo','layout-dashboard']]:[]),['conferir','Conferir','clipboard-check'],['semana','Conferência','calendar-check'],['historico','Histórico','history'],...(isAdmin()?[['relatorio','Relatório','wallet'],['metas','Metas','target']]:[])];
   $('app').innerHTML=`<header><h1>ConferePro<small>${esc(S.user.name)}</small></h1><span class="badge" id="sync"></span>
   <button class="menubtn" onclick="toggleMenu(event)" aria-label="Menu">⋮</button>
   <div id="menu">${isAdmin()?`<button onclick="pwdModal()">Alterar senha do administrador</button><button onclick="checkModal()">Verificar dados</button><button onclick="clearData()">Limpar dados</button><button onclick="restoreData()">Restaurar dados</button>`:''}${standalone()?'':'<button onclick="installApp()">Instalar app</button>'}<button onclick="logout()">Bloquear / Sair</button></div></header>
   <main id="main"></main>
-  <nav><div>${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[2])}<span>${t[1]}</span></button>`).join('')}</div></nav>`;
+  <nav class="${tabs.length>5?'six':''}"><div>${tabs.map(t=>`<button class="${S.tab===t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[2])}<span>${t[1]}</span></button>`).join('')}</div></nav>`;
   setSync(S.sync);
-  ({resumo:vResumo,conferir:vConferir,historico:vHistorico,relatorio:vRelatorio,semana:vSemana})[S.tab]();
+  ({resumo:vResumo,conferir:vConferir,historico:vHistorico,relatorio:vRelatorio,semana:vSemana,metas:vMetas})[S.tab]();
   icons();
   S.lastTab=S.tab;window.scrollTo(0,keep);
 }
@@ -326,6 +327,119 @@ function obsModal(nid,iid){
 function saveObs(nid,iid){
   const n=S.notes.find(x=>x.id===nid),i=n.items.find(x=>x.id===iid);i.obs=$('oV').value.trim();n.u=Date.now();persist();closeModal();render();toast('Observação salva');
 }
+
+/* ===== Metas semanais de venda por loja ===== */
+const goalOf=wk=>S.notes.find(n=>n.goal&&!n.del&&n.week===wk);
+/* Meta de cada loja = venda prevista das mercadorias da semana destinadas à loja (a menos que haja ajuste manual) */
+function weekGoals(k){
+  const m=S.notes.find(n=>n.goal&&!n.del&&n.man&&n.week===k);if(m)return{NF:+m.NF||0,RC:+m.RC||0,man:true};
+  const t=tot(vis().filter(n=>n.date>=addDays(k,-7)&&n.date<=addDays(k,-1)));return{NF:t.NF.rev,RC:t.RC.rev,man:false};
+}
+const storeNm={NF:'Nova Fátima',RC:'Riachão'};
+const DN=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
+const addDays=(ds,n)=>{const d=new Date(ds+'T12:00:00');d.setDate(d.getDate()+n);return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+/* Feriados nacionais (a loja vem "fechada" por padrão) e pontos facultativos (apenas avisados) */
+const _hol={};
+function holidays(y){
+  if(_hol[y])return _hol[y];
+  const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),hh=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-hh-k)%7,m=Math.floor((a+11*hh+22*l)/451),mo=Math.floor((hh+l-7*m+114)/31),da=((hh+l-7*m+114)%31)+1;
+  const easter=`${y}-${String(mo).padStart(2,'0')}-${String(da).padStart(2,'0')}`,P=n=>String(n).padStart(2,'0');
+  const o={};
+  [['01-01','Confraternização Universal'],['04-21','Tiradentes'],['05-01','Dia do Trabalho'],['09-07','Independência'],['10-12','Nossa Sra. Aparecida'],['11-02','Finados'],['11-15','Proclamação da República'],['11-20','Consciência Negra'],['12-25','Natal']].forEach(([md,n])=>o[`${y}-${md}`]={n,closed:true});
+  o[addDays(easter,-2)]={n:'Sexta-feira Santa',closed:true};
+  o[addDays(easter,-48)]={n:'Carnaval (facultativo)',closed:false};o[addDays(easter,-47)]={n:'Carnaval (facultativo)',closed:false};
+  o[addDays(easter,60)]={n:'Corpus Christi (facultativo)',closed:false};
+  return _hol[y]=o;
+}
+const holOf=ds=>holidays(+ds.slice(0,4))[ds]||null;
+const defOpen=(ds,i)=>{const hl=holOf(ds);return i<=5&&!(hl&&hl.closed)};
+function dayOpen(ds,i){const o=S.notes.find(n=>n.id==='dayx_'+ds&&!n.del);return o?!!o.open:defOpen(ds,i)}
+function toggleDate(ds,i){
+  const nw=!dayOpen(ds,i),o=S.notes.find(n=>n.id==='dayx_'+ds);
+  if(nw===defOpen(ds,i)){if(o){o.del=true;o.u=Date.now()}}
+  else{const r={goal:true,week:'dayx',date:ds,open:nw,u:Date.now(),del:false};if(o)Object.assign(o,r);else S.notes.push({id:'dayx_'+ds,...r})}
+  persist();render();toast(nw?'Dia aberto para vendas':'Dia fechado (meta redistribuída)');
+}
+function vMetas(){
+  S.mk=S.mk||0;const[a,z]=wkRange(S.mk),wg=weekGoals(a),pa=addDays(a,-7),pz=addDays(a,-1),tw=tot(vis().filter(n=>n.date>=pa&&n.date<=pz));
+  const sales=S.notes.filter(n=>n.sale&&!n.del&&n.date>=a&&n.date<=z).sort((x,y)=>y.date.localeCompare(x.date)||(y.u||0)-(x.u||0));
+  const dates=[...Array(7)].map((_,i)=>addDays(a,i)),today=todayISO(),cur=S.mk===0,tIdx=cur?dates.indexOf(today):-1,act=dates.map((d,i)=>dayOpen(d,i)?i:-1).filter(i=>i>=0);
+  const S2=k=>{const l=sales.filter(s=>s.store===k),by=dates.map(d=>l.filter(s=>s.date===d).reduce((t,s)=>t+s.value,0));return{goal:wg[k],sold:by.reduce((x,y)=>x+y,0),list:l,by}};
+  const st={NF:S2('NF'),RC:S2('RC')},tg=st.NF.goal+st.RC.goal,ts=st.NF.sold+st.RC.sold;
+  const p=(s,g2)=>g2>0?Math.round(s/g2*100):0;
+  /* meta de cada dia: dias passados = meta semanal ÷ dias de venda; hoje e próximos = o que falta ÷ dias que restam */
+  const plan=x=>{
+    const G=x.goal,base=act.length?G/act.length:0;let m=dates.map((_,i)=>act.includes(i)?base:0);
+    if(tIdx>=0){
+      const before=x.by.slice(0,tIdx).reduce((s,v)=>s+v,0),remB=Math.max(0,G-before),fromT=act.filter(i=>i>=tIdx).length,mT=act.includes(tIdx)&&fromT?remB/fromT:0;
+      const remA=Math.max(0,G-before-x.by[tIdx]),after=act.filter(i=>i>tIdx),mF=after.length?remA/after.length:0;
+      m=dates.map((_,i)=>i<tIdx?(act.includes(i)?base:0):i===tIdx?mT:(act.includes(i)?mF:0));
+    }
+    return m.map(v=>Math.round(v*100)/100);
+  };
+  const card=(k,cl,col)=>{const x=st[k],falta=Math.max(0,x.goal-x.sold),pc=p(x.sold,x.goal),m=x.goal>0?plan(x):null;
+  const hoje=m&&tIdx>=0?(()=>{const mt=m[tIdx],sv=x.by[tIdx],f=mt-sv;
+    if(!act.includes(tIdx)){const hl=holOf(today);return`<div class="stat" style="margin:0 0 8px">Hoje (${DN[tIdx]}) a loja está fechada${hl?' · feriado: '+hl.n:''} · meta redistribuída nos outros dias · vendido hoje ${money(sv)}</div>`}
+    return`<div class="stat ${f<=0.004?'ok':''}" style="margin:0 0 8px;font-size:15px">Hoje (${DN[tIdx]} ${fmtD(today).slice(0,5)}): meta <b>${money(mt)}</b> · vendido <b>${money(sv)}</b><br>${f>0.004?`Falta hoje: <b style="color:var(--bad)">${money(f)}</b>`:`Meta de hoje batida ✔${sv>mt+0.004?' (+'+money(sv-mt)+')':''}`}</div>`})():'';
+  const rows=m?m.map((v,i)=>{if(v<=0&&x.by[i]<=0)return'';const by=x.by[i],past=dates[i]<today||S.mk<0,done=v>0&&by>=v-0.004,diff=v-by;
+    const stt=v<=0?(by>0?`<span style="color:var(--ok)">+${money(by)}</span>`:'<span style="color:var(--mut)">folga</span>'):done?'<span style="color:var(--ok);font-weight:700">✔</span>':`<span style="color:${past?'var(--bad)':'var(--mut)'}">falta ${money(diff)}</span>`;
+    return`<div class="it" style="padding:7px 8px;font-size:13px;align-items:center;cursor:pointer;${i===tIdx?'background:#eaf0ff;border-radius:8px;':''}" onclick="saleModal('${k}','','${dates[i]}')"><span>${DN[i]} ${fmtD(dates[i]).slice(0,5)}</span><span style="text-align:right"><b>${money(by)}</b> de ${money(v)} ${stt}</span></div>`}).join(''):'';
+  return`<div class="card"><div class="ntop"><h3 class="${cl}" style="margin:0">${storeNm[k]} (${k})</h3><b>${x.goal?pc+'%':'—'}</b></div>
+  <div style="font-size:12px;color:var(--mut);margin:2px 0 8px">Mercadoria recebida na semana anterior: ${tw[k].u} un. · investido ${money(tw[k].inv)}</div>
+  <div class="bar" style="height:14px"><i style="width:${Math.min(100,pc)}%;background:${pc>=100?'var(--ok)':col}"></i></div>
+  <div class="kpis" style="margin:8px 0"><div class="kpi"><span>Meta da semana</span><b>${x.goal?money(x.goal):'Sem compras'}</b></div><div class="kpi"><span>Vendido</span><b>${money(x.sold)}</b></div></div>
+  ${x.goal?(falta>0.004?`<div class="stat" style="margin:0 0 8px">Falta na semana: <b>${money(falta)}</b></div>`:`<div class="stat ok" style="margin:0 0 8px">Meta da semana batida ✔ ${x.sold>x.goal+0.004?'(+'+money(x.sold-x.goal)+')':''}</div>`):''}
+  ${hoje}
+  <button class="btn sm" style="background:${col};margin:0 0 8px" onclick="saleModal('${k}')">+ Lançar venda</button>
+  ${rows?`<div style="font-size:12px;color:var(--mut);margin:4px 0">Meta por dia (toque no dia para lançar a venda)</div>${rows}`:''}
+  ${x.list.length?`<div style="font-size:12px;color:var(--mut);margin:10px 0 2px">Lançamentos</div>`+x.list.map(s=>`<div class="it" style="align-items:center"><div><b>${fmtD(s.date).slice(0,5)}</b>${s.desc?`<small>${esc(s.desc)}</small>`:''}</div><div class="q">${money(s.value)}<br><button class="lk" onclick="saleModal('${k}','${s.id}')">Editar</button></div></div>`).join(''):'<div class="empty" style="padding:10px 0;text-align:left;font-size:14px">Nenhuma venda lançada nesta semana.</div>'}</div>`};
+  const wk={};vis().forEach(n=>{{const k=addDays(weekStart(n.date),7);wk[k]=wk[k]||{g:0,s:0}}});S.notes.filter(n=>n.sale&&!n.del).forEach(n=>{const k=weekStart(n.date);(wk[k]=wk[k]||{g:0,s:0}).s+=n.value});Object.keys(wk).forEach(k=>{const w=weekGoals(k);wk[k].g=w.NF+w.RC});
+  const hist=Object.keys(wk).sort().reverse().filter(k=>k<a).slice(0,8);
+  const cur0=weekStart(todayISO());
+  $('main').innerHTML=`<div class="card"><div class="ntop" style="align-items:center"><button class="btn sec sm" onclick="S.mk--;render()" aria-label="Semana anterior">◀</button>
+  <div style="text-align:center"><b>Semana ${isoWeek(a)}${S.mk===0?' · esta semana':S.mk===-1?' · semana passada':''}</b><div style="font-size:13px;color:var(--mut)">${fmtD(a).slice(0,5)} a ${fmtD(z)}</div></div>
+  <button class="btn sec sm" onclick="S.mk++;render()" aria-label="Próxima semana">▶</button></div>
+  ${S.mk!==0?`<button class="btn sec sm" style="margin-top:10px;width:100%" onclick="S.mk=0;render()">Voltar para esta semana</button>`:''}
+  <div style="margin-top:12px;font-size:15px"><b>${money(ts)}</b> vendidos${tg?` de <b>${money(tg)}</b> (${p(ts,tg)}%)`:''}${tg&&tg>ts+0.004?` · <span style="color:var(--bad)">falta ${money(tg-ts)}</span>`:tg?' · <span style="color:var(--ok)">meta batida ✔</span>':''}</div>
+  <div class="bar"><i style="width:${Math.min(100,p(ts,tg))}%;background:${tg&&ts>=tg?'var(--ok)':'var(--pri)'}"></i></div>
+  <div style="font-size:12px;color:var(--mut);margin-top:8px">${wg.man?'Meta ajustada manualmente.':`Meta automática: venda prevista da mercadoria que chegou na semana anterior (${fmtD(pa).slice(0,5)} a ${fmtD(pz).slice(0,5)}), por loja. Vendas a partir de segunda.`}${tw.U.u+tw.N.u?` <span style="color:var(--bad)">${tw.U.u+tw.N.u} un. sem divisão não entram na meta.</span>`:''}</div>
+  <button class="btn sec sm" style="margin-top:8px;width:100%;font-size:13px" onclick="goalsModal()">Ajustar meta manualmente</button></div>
+  ${card('NF','nfc','var(--nf)')}${card('RC','rcc','var(--rc)')}
+  <div class="card"><h3>Dias de venda desta semana</h3><div style="font-size:13px;color:var(--mut)">Domingos e feriados nacionais já vêm fechados. Toque num dia para <b>abrir</b> (por exemplo, se vocês abrirem num domingo) ou <b>fechar</b> (feriado local, folga). A meta se redistribui pelos dias abertos.</div>
+  <div class="chips" style="margin:10px 0 0;flex-wrap:wrap">${dates.map((d,i)=>{const op=act.includes(i),hl=holOf(d);return`<button class="chip ${op?'on':''}" onclick="toggleDate('${d}',${i})">${DN[i]} ${fmtD(d).slice(0,5)}${hl?' · '+hl.n.replace(' (facultativo)','*'):''}</button>`}).join('')}</div>
+  <div style="font-size:12px;color:var(--mut);margin-top:8px">* ponto facultativo (a loja segue aberta, a menos que você feche).</div></div>
+  ${hist.length?`<div class="card"><h3>Semanas anteriores</h3>${hist.map(k=>{const o=wk[k],off=Math.round((Date.parse(k+'T00:00:00Z')-Date.parse(cur0+'T00:00:00Z'))/(7*864e5));return`<div class="it" style="align-items:center;cursor:pointer" onclick="S.mk=${off};render();scrollTo(0,0)"><div><b>${weekLbl(k)}</b><small>Meta ${o.g?money(o.g):'—'} · Vendido ${money(o.s)}</small></div><div class="q">${o.g?p(o.s,o.g)+'%':'—'}<small style="color:var(--pri)">ver ›</small></div></div>`}).join('')}</div>`:''}`;
+}
+function goalsModal(){
+  const a=wkRange(S.mk||0)[0],w=weekGoals(a);
+  modal(`<h3>Ajustar metas da semana</h3><div style="color:var(--mut);font-size:14px">${weekLbl(a)}<br>${w.man?'Hoje as metas estão ajustadas manualmente.':'Por padrão a meta é a venda prevista da mercadoria que chegou na semana anterior. Se preencher aqui, o valor manual passa a valer.'}</div>
+  <label class="nfc">Nova Fátima (NF): meta de vendas (R$)</label><input id="gNF" inputmode="decimal" value="${w.NF||''}">
+  <label class="rcc">Riachão (RC): meta de vendas (R$)</label><input id="gRC" inputmode="decimal" value="${w.RC||''}">
+  <button class="btn" onclick="saveGoals()">Salvar meta manual</button>${w.man?`<button class="btn sec" onclick="resetGoals()">Voltar ao cálculo automático</button>`:''}<button class="btn sec" onclick="closeModal()">Cancelar</button>`);
+}
+function saveGoals(){
+  const a=wkRange(S.mk||0)[0],r={goal:true,man:true,week:a,NF:Math.max(0,num($('gNF').value)),RC:Math.max(0,num($('gRC').value)),u:Date.now(),del:false},o=S.notes.find(n=>n.id==='goal_'+a);
+  if(o)Object.assign(o,r);else S.notes.push({id:'goal_'+a,...r});
+  persist();closeModal();render();toast('Meta manual salva');
+}
+function resetGoals(){
+  const a=wkRange(S.mk||0)[0],o=S.notes.find(n=>n.id==='goal_'+a);if(o){o.del=true;o.u=Date.now()}
+  persist();closeModal();render();toast('Meta automática restaurada');
+}
+function saleModal(k,id,dt){
+  const[a,z]=wkRange(S.mk||0),t=todayISO(),e=id?S.notes.find(x=>x.id===id):{date:dt||(t>=a&&t<=z?t:a),store:k,value:'',desc:''};
+  modal(`<h3>${id?'Editar':'Lançar'} venda · ${storeNm[e.store]}</h3><label>Data</label><input type="date" id="sD" value="${e.date}" min="${a}" max="${z}">
+  <label>Valor vendido (R$)</label><input id="sV" inputmode="decimal" value="${e.value||''}">
+  <label>Observação (opcional)</label><input id="sN" value="${esc(e.desc||'')}" autocomplete="off">
+  <button class="btn" onclick="saveSale('${e.store}','${id||''}')">Salvar</button>${id?`<button class="btn bad" onclick="delSale('${id}')">Excluir venda</button>`:''}<button class="btn sec" onclick="closeModal()">Cancelar</button>`);
+}
+function saveSale(k,id){
+  const v=num($('sV').value),d=$('sD').value;if(!(v>0)||!d)return toast('Informe a data e um valor maior que zero');
+  const r={sale:true,store:k,date:d,value:v,desc:$('sN').value.trim(),u:Date.now()};
+  if(id)Object.assign(S.notes.find(x=>x.id===id),r);else S.notes.push({id:uid(),...r});
+  persist();closeModal();render();toast('Venda lançada');
+}
+function delSale(id){confirmBox('Excluir esta venda?',()=>{const e=S.notes.find(x=>x.id===id);e.del=true;e.u=Date.now();persist();render();toast('Venda excluída')},'Excluir')}
 
 /* ===== Relatório ===== */
 function isoWeek(ds){const d=new Date(ds+'T12:00:00');d.setDate(d.getDate()+3-((d.getDay()+6)%7));const j=new Date(d.getFullYear(),0,4);return 1+Math.round(((d-j)/864e5-3+((j.getDay()+6)%7))/7)}
@@ -631,8 +745,8 @@ async function savePwd(){
 }
 function clearData(){
   confirmBox('Limpar todas as notas? Uma cópia de segurança será guardada para restauração.',()=>{
-    ls.set('cp_backup',S.notes.filter(n=>!n.del));const now=Date.now();
-    S.notes.forEach(n=>{n.del=true;n.u=now});persist();render();toast('Dados limpos');
+    const arr=S.notes.filter(n=>!n.del&&!n.sale&&!n.goal);ls.set('cp_backup',arr);const now=Date.now();
+    arr.forEach(n=>{n.del=true;n.u=now});persist();render();toast('Dados limpos');
   },'Limpar dados');
 }
 function restoreData(){
