@@ -361,7 +361,8 @@ function toggleDate(ds,i){
   persist();render();toast(nw?'Dia aberto para vendas':'Dia fechado (meta redistribuída)');
 }
 function vMetas(){
-  S.mk=S.mk||0;const[a,z]=wkRange(S.mk),wg=weekGoals(a),pa=addDays(a,-7),pz=addDays(a,-1),tw=tot(vis().filter(n=>n.date>=pa&&n.date<=pz));
+  /* aos domingos a loja está fechada: já abre na semana de vendas que começa amanhã (segunda) */
+  if(S.mk==null)S.mk=new Date(todayISO()+'T12:00:00').getDay()===0?1:0;const[a,z]=wkRange(S.mk),wg=weekGoals(a),pa=addDays(a,-7),pz=addDays(a,-1),tw=tot(vis().filter(n=>n.date>=pa&&n.date<=pz)),ng=weekGoals(addDays(a,7));
   const sales=S.notes.filter(n=>n.sale&&!n.del&&n.date>=a&&n.date<=z).sort((x,y)=>y.date.localeCompare(x.date)||(y.u||0)-(x.u||0));
   const dates=[...Array(7)].map((_,i)=>addDays(a,i)),today=todayISO(),cur=S.mk===0,tIdx=cur?dates.indexOf(today):-1,act=dates.map((d,i)=>dayOpen(d,i)?i:-1).filter(i=>i>=0);
   const S2=k=>{const l=sales.filter(s=>s.store===k),by=dates.map(d=>l.filter(s=>s.date===d).reduce((t,s)=>t+s.value,0));return{goal:wg[k],sold:by.reduce((x,y)=>x+y,0),list:l,by}};
@@ -397,13 +398,14 @@ function vMetas(){
   const hist=Object.keys(wk).sort().reverse().filter(k=>k<a).slice(0,8);
   const cur0=weekStart(todayISO());
   $('main').innerHTML=`<div class="card"><div class="ntop" style="align-items:center"><button class="btn sec sm" onclick="S.mk--;render()" aria-label="Semana anterior">◀</button>
-  <div style="text-align:center"><b>Semana ${isoWeek(a)}${S.mk===0?' · esta semana':S.mk===-1?' · semana passada':''}</b><div style="font-size:13px;color:var(--mut)">${fmtD(a).slice(0,5)} a ${fmtD(z)}</div></div>
+  <div style="text-align:center"><b>Semana ${isoWeek(a)}${S.mk===0?' · esta semana':S.mk===-1?' · semana passada':S.mk===1?' · próxima semana':''}</b><div style="font-size:13px;color:var(--mut)">${fmtD(a).slice(0,5)} a ${fmtD(z)}${S.mk===1?' · vendas começam na segunda':''}</div></div>
   <button class="btn sec sm" onclick="S.mk++;render()" aria-label="Próxima semana">▶</button></div>
-  ${S.mk!==0?`<button class="btn sec sm" style="margin-top:10px;width:100%" onclick="S.mk=0;render()">Voltar para esta semana</button>`:''}
+  ${S.mk!==0?`<button class="btn sec sm" style="margin-top:10px;width:100%" onclick="S.mk=0;render()">${S.mk===1?'Ver a semana atual':'Voltar para esta semana'}</button>`:''}
   <div style="margin-top:12px;font-size:15px"><b>${money(ts)}</b> vendidos${tg?` de <b>${money(tg)}</b> (${p(ts,tg)}%)`:''}${tg&&tg>ts+0.004?` · <span style="color:var(--bad)">falta ${money(tg-ts)}</span>`:tg?' · <span style="color:var(--ok)">meta batida ✔</span>':''}</div>
   <div class="bar"><i style="width:${Math.min(100,p(ts,tg))}%;background:${tg&&ts>=tg?'var(--ok)':'var(--pri)'}"></i></div>
   <div style="font-size:12px;color:var(--mut);margin-top:8px">${wg.man?'Meta ajustada manualmente.':`Meta automática: venda prevista da mercadoria que chegou na semana anterior (${fmtD(pa).slice(0,5)} a ${fmtD(pz).slice(0,5)}), por loja. Vendas a partir de segunda.`}${tw.U.u+tw.N.u?` <span style="color:var(--bad)">${tw.U.u+tw.N.u} un. sem divisão não entram na meta.</span>`:''}</div>
   <button class="btn sec sm" style="margin-top:8px;width:100%;font-size:13px" onclick="goalsModal()">Ajustar meta manualmente</button></div>
+  ${S.mk===0&&ng.NF+ng.RC>0?`<div class="card" style="padding:10px 12px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="font-size:13px;min-width:0"><b>Próxima semana (segunda ${fmtD(addDays(a,7)).slice(0,5)})</b><br><span class="nfc">NF ${money(ng.NF)}</span> · <span class="rcc">RC ${money(ng.RC)}</span></div><button class="btn sm" style="margin:0;padding:6px 10px;font-size:12px;width:auto;flex:none" onclick="S.mk=1;render();scrollTo(0,0)">Ver meta ›</button></div></div>`:''}
   ${card('NF','nfc','var(--nf)')}${card('RC','rcc','var(--rc)')}
   <div class="card"><h3>Dias de venda desta semana</h3><div style="font-size:13px;color:var(--mut)">Domingos e feriados nacionais já vêm fechados. Toque num dia para <b>abrir</b> (por exemplo, se vocês abrirem num domingo) ou <b>fechar</b> (feriado local, folga). A meta se redistribui pelos dias abertos.</div>
   <div class="chips" style="margin:10px 0 0;flex-wrap:wrap">${dates.map((d,i)=>{const op=act.includes(i),hl=holOf(d);return`<button class="chip ${op?'on':''}" onclick="toggleDate('${d}',${i})">${DN[i]} ${fmtD(d).slice(0,5)}${hl?' · '+hl.n.replace(' (facultativo)','*'):''}</button>`}).join('')}</div>
